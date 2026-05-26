@@ -43,6 +43,8 @@ let
                               "x-vsr-looper-secret"
                               "x-vsr-looper-decision"
                               "x-vsr-looper-iteration"
+                              "x-authz-user-id"
+                              "x-authz-user-groups"
                             ];
                             routes = [
                               {
@@ -124,11 +126,18 @@ let
           {
             name = "vllm_dynamic_cluster";
             connect_timeout = "300s";
+            per_connection_buffer_limit_bytes = 52428800;
             type = "ORIGINAL_DST";
             lb_policy = "CLUSTER_PROVIDED";
             original_dst_lb_config = {
               use_http_header = true;
               http_header_name = "x-vsr-destination-endpoint";
+            };
+            typed_extension_protocol_options = {
+              "envoy.extensions.upstreams.http.v3.HttpProtocolOptions" = {
+                "@type" = "type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions";
+                explicit_http_config.http_protocol_options = { };
+              };
             };
           }
         ];
