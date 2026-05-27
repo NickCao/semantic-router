@@ -12,145 +12,7 @@ let
     inherit (pkgs) fetchgit linkFarm;
   };
 
-  envoyConfig = pkgs.writeText "envoy.yaml" (
-    builtins.toJSON {
-      static_resources = {
-        listeners = [
-          {
-            name = "listener_0";
-            address = {
-              socket_address = {
-                address = "0.0.0.0";
-                port_value = cfg.envoy.listenPort;
-              };
-            };
-            filter_chains = [
-              {
-                filters = [
-                  {
-                    name = "envoy.filters.network.http_connection_manager";
-                    typed_config = {
-                      "@type" = "type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager";
-                      stat_prefix = "ingress_http";
-                      route_config = {
-                        name = "local_route";
-                        virtual_hosts = [
-                          {
-                            name = "local_service";
-                            domains = [ "*" ];
-                            request_headers_to_remove = [
-                              "x-vsr-looper-request"
-                              "x-vsr-looper-secret"
-                              "x-vsr-looper-decision"
-                              "x-vsr-looper-iteration"
-                              "x-authz-user-id"
-                              "x-authz-user-groups"
-                            ];
-                            routes = [
-                              {
-                                match.prefix = "/";
-                                route = {
-                                  cluster = "vllm_dynamic_cluster";
-                                  timeout = "300s";
-                                };
-                              }
-                            ];
-                          }
-                        ];
-                      };
-                      http_filters = [
-                        {
-                          name = "envoy.filters.http.ext_proc";
-                          typed_config = {
-                            "@type" = "type.googleapis.com/envoy.extensions.filters.http.ext_proc.v3.ExternalProcessor";
-                            grpc_service.envoy_grpc.cluster_name = "extproc_service";
-                            allow_mode_override = true;
-                            processing_mode = {
-                              request_header_mode = "SEND";
-                              response_header_mode = "SEND";
-                              request_body_mode = "BUFFERED";
-                              response_body_mode = "BUFFERED";
-                              request_trailer_mode = "SKIP";
-                              response_trailer_mode = "SKIP";
-                            };
-                            failure_mode_allow = true;
-                            message_timeout = "300s";
-                          };
-                        }
-                        {
-                          name = "envoy.filters.http.router";
-                          typed_config = {
-                            "@type" = "type.googleapis.com/envoy.extensions.filters.http.router.v3.Router";
-                            suppress_envoy_headers = true;
-                          };
-                        }
-                      ];
-                      stream_idle_timeout = "300s";
-                      request_timeout = "300s";
-                    };
-                  }
-                ];
-              }
-            ];
-          }
-        ];
-
-        clusters = [
-          {
-            name = "extproc_service";
-            connect_timeout = "5s";
-            type = "STATIC";
-            lb_policy = "ROUND_ROBIN";
-            typed_extension_protocol_options = {
-              "envoy.extensions.upstreams.http.v3.HttpProtocolOptions" = {
-                "@type" = "type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions";
-                explicit_http_config.http2_protocol_options = { };
-              };
-            };
-            load_assignment = {
-              cluster_name = "extproc_service";
-              endpoints = [
-                {
-                  lb_endpoints = [
-                    {
-                      endpoint.address.socket_address = {
-                        address = "127.0.0.1";
-                        port_value = cfg.port;
-                      };
-                    }
-                  ];
-                }
-              ];
-            };
-          }
-          {
-            name = "vllm_dynamic_cluster";
-            connect_timeout = "300s";
-            per_connection_buffer_limit_bytes = 52428800;
-            type = "ORIGINAL_DST";
-            lb_policy = "CLUSTER_PROVIDED";
-            original_dst_lb_config = {
-              use_http_header = true;
-              http_header_name = "x-vsr-destination-endpoint";
-            };
-            typed_extension_protocol_options = {
-              "envoy.extensions.upstreams.http.v3.HttpProtocolOptions" = {
-                "@type" = "type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions";
-                explicit_http_config.http_protocol_options = { };
-              };
-            };
-          }
-        ];
-      };
-
-      admin = {
-        address.socket_address = {
-          address = "127.0.0.1";
-          port_value = cfg.envoy.adminPort;
-        };
-      };
-    }
-  );
+  defaultEnvoyConfig = ../deploy/local/envoy.yaml;
 in
 {
   options.services.semantic-router = {
@@ -215,23 +77,11 @@ in
 
       package = lib.mkPackageOption pkgs "envoy-bin" { };
 
-      listenPort = lib.mkOption {
-        type = lib.types.port;
-        default = 8801;
-        description = "Envoy HTTP listener port (the public-facing port for chat completions).";
-      };
-
-      adminPort = lib.mkOption {
-        type = lib.types.port;
-        default = 19000;
-        description = "Envoy admin interface port.";
-      };
-
       configFile = lib.mkOption {
         type = lib.types.path;
-        default = envoyConfig;
-        defaultText = lib.literalExpression "auto-generated ExtProc config";
-        description = "Envoy configuration file. Defaults to an auto-generated config wiring ExtProc to the router.";
+        default = defaultEnvoyConfig;
+        defaultText = lib.literalExpression "deploy/local/envoy.yaml";
+        description = "Envoy configuration file. Defaults to the upstream deploy/local/envoy.yaml.";
       };
     };
 

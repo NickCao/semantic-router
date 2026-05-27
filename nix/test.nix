@@ -221,8 +221,136 @@ pkgs.testers.nixosTest {
         port = 50051;
         apiPort = 8080;
         metricsPort = 9190;
-        envoy.listenPort = 8801;
       };
+
+      # Override the default envoy.yaml — the upstream one has ext_authz
+      # and OpenAI/Anthropic clusters that need DNS and aren't available in the VM.
+      services.semantic-router.envoy.configFile = pkgs.writeText "envoy-test.yaml" (
+        builtins.toJSON {
+          static_resources = {
+            listeners = [
+              {
+                name = "listener_0";
+                address.socket_address = {
+                  address = "0.0.0.0";
+                  port_value = 8801;
+                };
+                filter_chains = [
+                  {
+                    filters = [
+                      {
+                        name = "envoy.filters.network.http_connection_manager";
+                        typed_config = {
+                          "@type" = "type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager";
+                          stat_prefix = "ingress_http";
+                          route_config = {
+                            name = "local_route";
+                            virtual_hosts = [
+                              {
+                                name = "local_service";
+                                domains = [ "*" ];
+                                request_headers_to_remove = [
+                                  "x-vsr-looper-request"
+                                  "x-vsr-looper-secret"
+                                  "x-vsr-looper-decision"
+                                  "x-vsr-looper-iteration"
+                                  "x-authz-user-id"
+                                  "x-authz-user-groups"
+                                ];
+                                routes = [
+                                  {
+                                    match.prefix = "/";
+                                    route = {
+                                      cluster = "vllm_dynamic_cluster";
+                                      timeout = "300s";
+                                    };
+                                  }
+                                ];
+                              }
+                            ];
+                          };
+                          http_filters = [
+                            {
+                              name = "envoy.filters.http.ext_proc";
+                              typed_config = {
+                                "@type" = "type.googleapis.com/envoy.extensions.filters.http.ext_proc.v3.ExternalProcessor";
+                                grpc_service.envoy_grpc.cluster_name = "extproc_service";
+                                allow_mode_override = true;
+                                processing_mode = {
+                                  request_header_mode = "SEND";
+                                  response_header_mode = "SEND";
+                                  request_body_mode = "BUFFERED";
+                                  response_body_mode = "BUFFERED";
+                                  request_trailer_mode = "SKIP";
+                                  response_trailer_mode = "SKIP";
+                                };
+                                failure_mode_allow = true;
+                                message_timeout = "300s";
+                              };
+                            }
+                            {
+                              name = "envoy.filters.http.router";
+                              typed_config."@type" = "type.googleapis.com/envoy.extensions.filters.http.router.v3.Router";
+                            }
+                          ];
+                          stream_idle_timeout = "300s";
+                          request_timeout = "300s";
+                        };
+                      }
+                    ];
+                  }
+                ];
+              }
+            ];
+            clusters = [
+              {
+                name = "extproc_service";
+                connect_timeout = "5s";
+                type = "STATIC";
+                lb_policy = "ROUND_ROBIN";
+                typed_extension_protocol_options."envoy.extensions.upstreams.http.v3.HttpProtocolOptions" = {
+                  "@type" = "type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions";
+                  explicit_http_config.http2_protocol_options = { };
+                };
+                load_assignment = {
+                  cluster_name = "extproc_service";
+                  endpoints = [
+                    {
+                      lb_endpoints = [
+                        {
+                          endpoint.address.socket_address = {
+                            address = "127.0.0.1";
+                            port_value = 50051;
+                          };
+                        }
+                      ];
+                    }
+                  ];
+                };
+              }
+              {
+                name = "vllm_dynamic_cluster";
+                connect_timeout = "300s";
+                per_connection_buffer_limit_bytes = 52428800;
+                type = "ORIGINAL_DST";
+                lb_policy = "CLUSTER_PROVIDED";
+                original_dst_lb_config = {
+                  use_http_header = true;
+                  http_header_name = "x-vsr-destination-endpoint";
+                };
+                typed_extension_protocol_options."envoy.extensions.upstreams.http.v3.HttpProtocolOptions" = {
+                  "@type" = "type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions";
+                  explicit_http_config.http_protocol_options = { };
+                };
+              }
+            ];
+          };
+          admin.address.socket_address = {
+            address = "127.0.0.1";
+            port_value = 19000;
+          };
+        }
+      );
 
       services.semantic-router.dashboard = {
         enable = true;
