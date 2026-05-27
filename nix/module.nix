@@ -12,7 +12,7 @@ let
     inherit (pkgs) fetchgit linkFarm;
   };
 
-  defaultEnvoyConfig = ../deploy/local/envoy.yaml;
+  defaultEnvoyConfig = ../deploy/local/envoy-standalone.yaml;
 in
 {
   options.services.semantic-router = {
